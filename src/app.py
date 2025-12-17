@@ -1,4 +1,5 @@
 import os
+import glob
 from typing import List
 from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
@@ -20,12 +21,11 @@ def load_documents() -> List[str]:
         List of sample documents
     """
     results = []
-    # TODO: Implement document loading
-    # HINT: Read the documents from the data directory
-    # HINT: Return a list of documents
-    # HINT: Your implementation depends on the type of documents you are using (.txt, .pdf, etc.)
-
-    # Your implementation here
+    data_dir = os.path.join(os.path.dirname(__file__),"..","data")
+    txt_files = glob.glob(os.path.join(data_dir,"*.txt"))
+    for file_path in txt_files:
+        with open(file_path,"r",encoding="utf-8") as f:
+            results.append(f.read())
     return results
 
 
@@ -37,7 +37,6 @@ class RAGAssistant:
 
     def __init__(self):
         """Initialize the RAG assistant."""
-        # Initialize LLM - check for available API keys in order of preference
         self.llm = self._initialize_llm()
         if not self.llm:
             raise ValueError(
@@ -47,13 +46,19 @@ class RAGAssistant:
 
         # Initialize vector database
         self.vector_db = VectorDB()
-
-        # Create RAG prompt template
-        # TODO: Implement your RAG prompt template
-        # HINT: Use ChatPromptTemplate.from_template() with a template string
-        # HINT: Your template should include placeholders for {context} and {question}
-        # HINT: Design your prompt to effectively use retrieved context to answer questions
-        self.prompt_template = None  # Your implementation here
+        template = """
+        You are a helpful AI assistant that answers questions based on the provided context. 
+        Use the following context to answer the question accurately and comprehensively.
+        If the context doesn't contain enough information to answer the question, say so clearly.
+        
+        Context:
+        {context}
+        
+        Question: {question}
+        
+        Answer:
+        """
+        self.prompt_template = ChatPromptTemplate.from_template(template)
 
         # Create the chain
         self.chain = self.prompt_template | self.llm | StrOutputParser()
@@ -114,14 +119,17 @@ class RAGAssistant:
         Returns:
             Dictionary containing the answer and retrieved context
         """
-        llm_answer = ""
-        # TODO: Implement the RAG query pipeline
-        # HINT: Use self.vector_db.search() to retrieve relevant context chunks
-        # HINT: Combine the retrieved document chunks into a single context string
-        # HINT: Use self.chain.invoke() with context and question to generate the response
-        # HINT: Return a string answer from the LLM
+        # Search for relevant documents in vector database
+        search_results = self.vector_db.search(input, n_results=n_results)
 
-        # Your implementation here
+        # Combine retrieved document chunks into a single context string
+        context = "\n\n".join([doc for doc in search_results])
+
+        # Use the chain to generate response with context and question
+        llm_answer = self.chain.invoke({
+            "context": context,
+            "question": input
+        })
         return llm_answer
 
 
@@ -146,7 +154,7 @@ def main():
             if question.lower() == "quit":
                 done = True
             else:
-                result = assistant.query(question)
+                result = assistant.invoke(question)  
                 print(result)
 
     except Exception as e:

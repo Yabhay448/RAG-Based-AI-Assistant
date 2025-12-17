@@ -2,7 +2,7 @@ import os
 import chromadb
 from typing import List, Dict, Any
 from sentence_transformers import SentenceTransformer
-
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 class VectorDB:
     """
@@ -50,16 +50,42 @@ class VectorDB:
         Returns:
             List of text chunks
         """
-        # TODO: Implement text chunking logic
-        # You have several options for chunking text - choose one or experiment with multiple:
-        #
+        
         # OPTION 1: Simple word-based splitting
         #   - Split text by spaces and group words into chunks of ~chunk_size characters
         #   - Keep track of current chunk length and start new chunks when needed
-        #
+
+        # implmentation option 1
+        # chunks = []
+        # words = text.split()
+        # current_chunk = []
+        # current_length = 0
+
+        # for word in words:
+        #     if current_length + len(word) + 1 > chunk_size and current_chunk:
+        #         chunks.append(" ".join(current_chunk))
+        #         current_chunk = []
+        #         current_length = 0
+            
+        #     current_chunk.append(word)
+        #     current_length += len(word) + 1
+
+        # if current_chunk:
+        #     chunks.append(" ".join(current_chunk))
+
+    
         # OPTION 2: Use LangChain's RecursiveCharacterTextSplitter
         #   - from langchain_text_splitters import RecursiveCharacterTextSplitter
         #   - Automatically handles sentence boundaries and preserves context better
+
+        # implmentation option 2
+        text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=chunk_size,
+            chunk_overlap=50,  # Small overlap to preserve context
+            length_function=len,
+            separators=["\n\n", "\n", ".", "!", "?", " ", ""]
+        )
+        chunks = text_splitter.split_text(text)
         #
         # OPTION 3: Semantic splitting (advanced)
         #   - Split by sentences using nltk or spacy
@@ -68,10 +94,8 @@ class VectorDB:
         #
         # Feel free to try different approaches and see what works best!
 
-        chunks = []
-        # Your implementation here
-
         return chunks
+
 
     def add_documents(self, documents: List) -> None:
         """
@@ -80,18 +104,55 @@ class VectorDB:
         Args:
             documents: List of documents
         """
-        # TODO: Implement document ingestion logic
-        # HINT: Loop through each document in the documents list
-        # HINT: Extract 'content' and 'metadata' from each document dict
-        # HINT: Use self.chunk_text() to split each document into chunks
-        # HINT: Create unique IDs for each chunk (e.g., "doc_0_chunk_0")
-        # HINT: Use self.embedding_model.encode() to create embeddings for all chunks
-        # HINT: Store the embeddings, documents, metadata, and IDs in your vector database
-        # HINT: Print progress messages to inform the user
 
         print(f"Processing {len(documents)} documents...")
-        # Your implementation here
-        print("Documents added to vector database")
+        
+        all_chunks = []
+        all_metadatas = []
+        all_ids = []
+        
+        for doc_idx, document in enumerate(documents):
+            # Handle both string documents and dict documents
+            if isinstance(document, str):
+                content = document
+                metadata = {"doc_id": doc_idx, "type": "text"}
+            elif isinstance(document, dict):
+                content = document.get("content", str(document))
+                metadata = document.get("metadata", {"doc_id": doc_idx})
+                metadata["doc_id"] = doc_idx  # Ensure doc_id exists
+            else:
+                content = str(document)
+                metadata = {"doc_id": doc_idx, "type": "unknown"}
+            
+            # Chunk the document
+            chunks = self.chunk_text(content)
+            
+            # Create chunk metadata and IDs
+            for chunk_idx, chunk in enumerate(chunks):
+                chunk_id = f"doc_{doc_idx}_chunk_{chunk_idx}"
+                chunk_metadata = metadata.copy()
+                chunk_metadata["chunk_id"] = chunk_idx
+                
+                all_chunks.append(chunk)
+                all_metadatas.append(chunk_metadata)
+                all_ids.append(chunk_id)
+        
+        if all_chunks:
+            # Create embeddings for all chunks
+            print(f"Creating embeddings for {len(all_chunks)} chunks...")
+            embeddings = self.embedding_model.encode(all_chunks)
+            
+            # Add to ChromaDB collection
+            self.collection.add(
+                documents=all_chunks,
+                metadatas=all_metadatas,
+                ids=all_ids,
+                embeddings=embeddings.tolist()
+            )
+            
+            print(f"Documents added to vector database: {len(all_chunks)} chunks")
+        else:
+            print("No valid documents found to add")
 
     def search(self, query: str, n_results: int = 5) -> Dict[str, Any]:
         """
@@ -104,17 +165,19 @@ class VectorDB:
         Returns:
             Dictionary containing search results with keys: 'documents', 'metadatas', 'distances', 'ids'
         """
-        # TODO: Implement similarity search logic
-        # HINT: Use self.embedding_model.encode([query]) to create query embedding
-        # HINT: Convert the embedding to appropriate format for your vector database
-        # HINT: Use your vector database's search/query method with the query embedding and n_results
-        # HINT: Return a dictionary with keys: 'documents', 'metadatas', 'distances', 'ids'
-        # HINT: Handle the case where results might be empty
+    
 
-        # Your implementation here
-        return {
-            "documents": [],
-            "metadatas": [],
-            "distances": [],
-            "ids": [],
-        }
+        # Create query embedding
+        query_embedding = self.embedding_model.encode([query])
+        
+        # Search in ChromaDB
+        results = self.collection.query(
+            query_embeddings=query_embedding.tolist(),
+            n_results=n_results
+        )
+        
+        # Extract documents from results
+        if results and results["documents"] and results["documents"][0]:
+            return results["documents"][0]  # Return the document texts
+        else:
+            return []
